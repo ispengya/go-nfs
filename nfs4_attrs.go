@@ -208,12 +208,14 @@ func nfs4BuildAttrs(ctx context.Context, userHandle Handler, fh *nfs4FileHandle,
 		case nfs4AttrFHExpireType:
 			v = uint32(0) // FH4_PERSISTENT
 		case nfs4AttrChange:
-			v = fh.changeID()
+			v = nfs4InfoChangeID(info, fh.fullPath())
 		case nfs4AttrSize:
 			v = attr.Filesize
 		case nfs4AttrLinkSupport:
 			v = linkMax(userHandle, fh.fs) > 1
-		case nfs4AttrSymlinkSupport, nfs4AttrNamedAttr, nfs4AttrCaseInsensitive:
+		case nfs4AttrSymlinkSupport:
+			v = nfs4SupportsSymlinks(fh.fs)
+		case nfs4AttrNamedAttr, nfs4AttrCaseInsensitive:
 			v = false
 		case nfs4AttrFSID:
 			v = nfs4FSID{Major: 0, Minor: 1}
@@ -262,8 +264,14 @@ func nfs4BuildAttrs(ctx context.Context, userHandle Handler, fh *nfs4FileHandle,
 			v = stat().TotalSize
 		case nfs4AttrSpaceUsed:
 			v = attr.Used
-		case nfs4AttrTimeAccess, nfs4AttrTimeMetadata, nfs4AttrTimeModify:
-			v = nfs4Time{Seconds: int64(attr.Mtime.Seconds), Nseconds: attr.Mtime.Nseconds}
+		case nfs4AttrTimeMetadata:
+			ct := info.ModTime()
+			if metadata, ok := info.(interface{ ChangeTime() time.Time }); ok {
+				ct = metadata.ChangeTime()
+			}
+			v = nfs4Time{Seconds: ct.Unix(), Nseconds: uint32(ct.Nanosecond())}
+		case nfs4AttrTimeAccess, nfs4AttrTimeModify:
+			v = nfs4Time{Seconds: info.ModTime().Unix(), Nseconds: uint32(info.ModTime().Nanosecond())}
 		case nfs4AttrTimeDelta:
 			v = nfs4Time{Seconds: 0, Nseconds: 1}
 		default:
@@ -353,6 +361,15 @@ func nfs4ChangeID(fs billy.Filesystem, p []string) uint64 {
 	info, err := fs.Lstat(joined)
 	if err != nil {
 		return 0
+	}
+	return nfs4InfoChangeID(info, joined)
+}
+
+// Use one snapshot for CHANGE, TIME_METADATA and TIME_MODIFY, including
+// READDIR entries. A change token need not be a timestamp.
+func nfs4InfoChangeID(info os.FileInfo, joined string) uint64 {
+	if version, ok := info.(interface{ ChangeID() uint64 }); ok {
+		return version.ChangeID()
 	}
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(joined))

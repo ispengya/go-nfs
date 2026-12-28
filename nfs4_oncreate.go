@@ -19,7 +19,11 @@ type nfs4CreateRes struct {
 	AttrSet nfs4Bitmap
 }
 
-// nfs4OnCreate makes directories. Other file types are not supported.
+// Only opt in for filesystems that confine link operations to the export.
+func nfs4SupportsSymlinks(fs any) bool {
+	links, ok := fs.(interface{ SupportsSymlinks() bool })
+	return ok && links.SupportsSymlinks()
+}
 func nfs4OnCreate(c *nfs4Compound, args io.Reader, res io.Writer) nfs4Status {
 	var req nfs4CreateArgs
 	if status := nfs4Decode(args, &req); status != nfs4OK {
@@ -31,7 +35,11 @@ func nfs4OnCreate(c *nfs4Compound, args io.Reader, res io.Writer) nfs4Status {
 	}
 	switch req.Type {
 	case FileTypeDirectory:
-	case FileTypeLink, FileTypeBlock, FileTypeCharacter, FileTypeSocket, FileTypeFIFO:
+	case FileTypeLink:
+		if !nfs4SupportsSymlinks(parent.fs) {
+			return nfs4ErrNotSupp
+		}
+	case FileTypeBlock, FileTypeCharacter, FileTypeSocket, FileTypeFIFO:
 		return nfs4ErrNotSupp
 	default:
 		return nfs4ErrBadType
@@ -52,7 +60,15 @@ func nfs4OnCreate(c *nfs4Compound, args io.Reader, res io.Writer) nfs4Status {
 
 	childPath := parent.child(req.Name)
 	before := parent.changeID()
-	if err := parent.fs.MkdirAll(nfs4Join(parent.fs, childPath), attrs.attrs.Mode(0777)); err != nil {
+	name := nfs4Join(parent.fs, childPath)
+	var err error
+	if req.Type == FileTypeLink {
+		err = parent.fs.Symlink(req.LinkData, name)
+		attrs.mask = nil
+	} else {
+		err = parent.fs.MkdirAll(name, attrs.attrs.Mode(0777))
+	}
+	if err != nil {
 		return nfs4StatusFromErr(err)
 	}
 	after := parent.changeID()

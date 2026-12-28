@@ -240,6 +240,10 @@ func nfs4OnCompound(ctx context.Context, w *response, userHandle Handler) error 
 		return nfs4WriteCompound(w, nfs4ErrMinorVersMismatch, args.Tag, nil)
 	}
 
+	// Local transports may restrict which kernel credentials can use an export.
+	if auth, ok := userHandle.(interface{ AllowNFS4(uint32, []byte) bool }); ok && !auth.AllowNFS4(w.req.Cred.Flavor, w.req.Cred.Body) {
+		return nfs4WriteCompound(w, nfs4ErrAccess, args.Tag, nil)
+	}
 	c := &nfs4Compound{ctx: ctx, w: w, handler: userHandle}
 	var results []nfs4Result
 	var replyBytes int
@@ -429,6 +433,30 @@ func nfs4StatusFromErr(err error) nfs4Status {
 	}
 	if errors.Is(err, os.ErrPermission) {
 		return nfs4ErrAccess
+	}
+	if errors.Is(err, syscall.ENOTEMPTY) {
+		return nfs4ErrNotEmpty
+	}
+	if errors.Is(err, syscall.EISDIR) {
+		return nfs4ErrIsDir
+	}
+	if errors.Is(err, syscall.ENOTDIR) {
+		return nfs4ErrNotDir
+	}
+	if errors.Is(err, syscall.EROFS) {
+		return nfs4ErrROFS
+	}
+	if errors.Is(err, syscall.EFBIG) {
+		return nfs4ErrFBig
+	}
+	if errors.Is(err, syscall.EXDEV) {
+		return nfs4ErrXDev
+	}
+	if errors.Is(err, syscall.EINVAL) {
+		return nfs4ErrInval
+	}
+	if errors.Is(err, syscall.EOPNOTSUPP) {
+		return nfs4ErrNotSupp
 	}
 	if errors.Is(err, os.ErrExist) {
 		return nfs4ErrExist

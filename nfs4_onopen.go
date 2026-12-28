@@ -150,14 +150,13 @@ func nfs4OnOpen(c *nfs4Compound, args io.Reader, res io.Writer) nfs4Status {
 	// depend on the file's mode later (see nfs4HeldFile).
 	var held billy.File
 	if req.OpenType == nfs4OpenCreate {
-		if req.How.Mode != nfs4CreateUnchecked {
-			if _, err := parent.fs.Lstat(fullPath); err == nil {
-				return nfs4ErrExist
-			}
-		}
 		flags := os.O_RDWR | os.O_CREATE
+		if req.How.Mode != nfs4CreateUnchecked {
+			flags |= os.O_EXCL
+		}
 		if size := createAttrs.attrs.SetSize; size != nil && *size == 0 {
 			flags |= os.O_TRUNC
+			createAttrs.attrs.SetSize = nil
 		}
 		file, err := parent.fs.OpenFile(fullPath, flags, createAttrs.attrs.Mode(0666))
 		if err != nil {
@@ -173,6 +172,13 @@ func nfs4OnOpen(c *nfs4Compound, args io.Reader, res io.Writer) nfs4Status {
 			return nfs4StatusFromErr(err)
 		}
 	} else {
+		// A replica may need a close-to-open check before the kernel maps
+		// the file using the size returned in this compound.
+		if refresh, ok := parent.fs.(interface{ RevalidateOpen(string) error }); ok {
+			if err := refresh.RevalidateOpen(fullPath); err != nil {
+				return nfs4StatusFromErr(err)
+			}
+		}
 		if _, err := parent.fs.Lstat(fullPath); err != nil {
 			return nfs4StatusFromErr(err)
 		}

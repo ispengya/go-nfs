@@ -47,7 +47,15 @@ func nfs4OnWrite(c *nfs4Compound, args io.Reader, res io.Writer) nfs4Status {
 		if err != nil {
 			return nfs4StatusFromErr(err)
 		}
-		if fileid != held.fileid {
+		// A transactional filesystem may replace the inode at each commit.
+		// Only the open descriptor can attest to that new identity.
+		expected := held.fileid
+		if f, ok := held.file.(interface{ CommittedFileID() uint64 }); ok {
+			if id := f.CommittedFileID(); id != 0 {
+				expected = id
+			}
+		}
+		if fileid != expected {
 			return nfs4ErrBadStateID
 		}
 		n, err := held.writeAt(req.Data, int64(req.Offset))
